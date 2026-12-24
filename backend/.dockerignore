@@ -1,0 +1,23 @@
+# Dependencies and build output are recreated inside the image.
+node_modules
+dist
+coverage
+*.tsbuildinfo
+
+# Generated Prisma client is produced during the image build.
+src/generated
+
+# Local secrets and runtime uploads must never enter the image.
+.env
+.env.*
+!.env.example
+uploads
+
+# Local tooling / VCS metadata
+.git
+.gitignore
+.vscode
+.idea
+*.log
+Dockerfile
+.dockerignore

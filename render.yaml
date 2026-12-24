@@ -1,0 +1,112 @@
+# Render Blueprint for the Relay backend infrastructure.
+# The Next.js frontend is deployed separately on Vercel (see DEPLOYMENT.md).
+#
+# All resources default to Render's free plans so applying this Blueprint does
+# not start paid resources. Free resources are suitable for a demo only; see
+# DEPLOYMENT.md ("Render plans and production caveats") before going live.
+#
+# Render Dashboard -> New + -> Blueprint -> select this repository.
+# You will be prompted for CORS_ORIGIN and FRONTEND_URL (your Vercel origin,
+# for example https://relay-ai.vercel.app with no trailing slash).
+services:
+  # ---- ML service (FastAPI: classification, sentiment, embeddings) ----
+  - type: web
+    name: relay-ml
+    runtime: docker
+    rootDir: ml-service
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free # Upgrade (for example 1c-2g) for an always-on, 2 GB ML service
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: EMBEDDING_BACKEND
+        value: sentence-transformers
+      - key: EMBEDDING_MODEL
+        value: sentence-transformers/all-MiniLM-L6-v2
+      - key: EMBEDDING_DIM
+        value: "384"
+      - key: SENTIMENT_BACKEND
+        value: vader
+      - key: HF_HOME
+        value: /opt/hf-cache
+      - key: HF_HUB_OFFLINE
+        value: "1"
+      - key: ML_MODELS_DIR
+        value: /app/models
+      - key: PYTHONUNBUFFERED
+        value: "1"
+
+  # ---- Backend API (Express + in-process BullMQ workers) ----
+  - type: web
+    name: relay-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free # Upgrade to an always-on paid plan for reliable workers
+    healthCheckPath: /api/v1/health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: relay-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: relay-redis
+          type: keyvalue
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 1d
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: TRUST_PROXY
+        value: "true"
+      # Vercel production origin, e.g. https://relay-ai.vercel.app (no trailing slash).
+      - key: CORS_ORIGIN
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      # Uses the ML service's actual public onrender.com URL (works on free and paid plans).
+      - key: ML_SERVICE_URL
+        fromService:
+          name: relay-ml
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: ML_TIMEOUT_MS
+        value: "30000"
+      # Leave LLM_PROVIDER=none for the built-in extractive assistant; set
+      # LLM_API_KEY / LLM_MODEL / LLM_BASE_URL in the dashboard if you switch it.
+      - key: LLM_PROVIDER
+        value: none
+      - key: UPLOAD_DIR
+        value: /app/uploads
+      - key: MAX_UPLOAD_MB
+        value: "10"
+      - key: RUN_WORKERS
+        value: "true"
+      - key: LOG_LEVEL
+        value: info
+
+  # ---- Redis-compatible Key Value (BullMQ queues, cache, rate limits) ----
+  - type: keyvalue
+    name: relay-redis
+    plan: free # 25 MB, no persistence; upgrade for production workloads
+    ipAllowList: [] # Internal Render network only
+    maxmemoryPolicy: noeviction # Required by BullMQ
+    persistenceMode: "off" # Not available on the free plan
+
+databases:
+  # ---- PostgreSQL 16 with pgvector ----
+  - name: relay-postgres
+    databaseName: relay
+    user: relay
+    postgresMajorVersion: "16"
+    plan: free # 1 GB, expires 30 days after creation, no backups; upgrade for production
+    # No ipAllowList: external TLS connections are allowed so you can run the
+    # one-off admin bootstrap from your machine, and can be restricted later.

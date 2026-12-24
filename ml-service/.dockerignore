@@ -1,0 +1,24 @@
+# Local virtualenv, caches and test artifacts
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+.python-version
+
+# Secrets and local config
+.env
+.env.*
+
+# Not needed at runtime (models/ and app/ are copied explicitly)
+data
+tests
+training
+
+# VCS / editor / container files
+.git
+.gitignore
+.vscode
+.idea
+Dockerfile
+.dockerignore
