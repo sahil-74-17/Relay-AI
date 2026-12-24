@@ -71,10 +71,10 @@ The exact steps follow.
 
    | Name | Value | Environments |
    |---|---|---|
-   | `API_URL` | `https://relay-api.onrender.com` | Production (and Preview if you use previews) |
+   | `API_URL` | `https://relay-api-wf15.onrender.com` (current deployment; use your Render dashboard URL otherwise) | Production (and Preview if you use previews) |
 
    - `API_URL` is the **origin of the Render backend only**: `https://<host>` — no trailing slash and **no `/api/v1`** suffix (`next.config.ts` appends `/api/v1/:path*` itself).
-   - `relay-api.onrender.com` is the service name used in `render.yaml`. If Render gives your backend a different hostname, update `API_URL` to the actual URL from the Render dashboard.
+   - `relay-api.onrender.com` is the service name used in `render.yaml`; Render appends a suffix if the name is already taken. **This deployment's backend is `https://relay-api-wf15.onrender.com`.** Always copy the actual URL from the Render dashboard.
    - `API_URL` is read by `next.config.ts` at **build time** and baked into the rewrite manifest. Any change to `API_URL` requires a **new deployment** on Vercel (Deployments → ⋯ → Redeploy).
 4. Click **Deploy**. The deploy can succeed even before the Render backend exists; API calls will simply fail until step 2 is complete.
 5. Note your production URL from Vercel (for example `https://relay-ai.vercel.app`). Use it **without a trailing slash** everywhere below as `<VERCEL_URL>`. If you attach a custom domain later, use that canonical URL consistently.
@@ -86,14 +86,14 @@ No `vercel.json` or Dockerfile is needed. The frontend is a standard Next.js 15 
 ## 4. Step 2 — Apply the Render Blueprint
 
 1. In Render: **New + → Blueprint**, select the repository, and review `render.yaml`.
-2. During initial Blueprint creation Render prompts for the two `sync: false` variables. Enter your **Vercel production origin** for both:
+2. During initial Blueprint creation Render prompts for the two `sync: false` variables. Enter your **Vercel production origin** for both (for the current deployment, `https://relay-ai-beta.vercel.app`):
 
    | Prompt | Value |
    |---|---|
-   | `CORS_ORIGIN` (relay-api) | `https://<VERCEL_URL>` |
-   | `FRONTEND_URL` (relay-api) | `https://<VERCEL_URL>` |
+   | `CORS_ORIGIN` (relay-api) | `https://relay-ai-beta.vercel.app` (or `https://<VERCEL_URL>`) |
+   | `FRONTEND_URL` (relay-api) | `https://relay-ai-beta.vercel.app` (or `https://<VERCEL_URL>`) |
 
-   No trailing slash. If you want both `www` and non-`www` (or preview URLs) allowed for CORS, `CORS_ORIGIN` accepts a comma-separated list with **no spaces**, e.g. `https://relay.example.com,https://www.relay.example.com`. `FRONTEND_URL` is a single origin (used for OAuth redirects and password-reset links).
+   No trailing slash and no leading/trailing spaces, tabs, or newlines. If you want both `www` and non-`www` (or preview URLs) allowed for CORS, `CORS_ORIGIN` accepts a comma-separated list, e.g. `https://relay.example.com,https://www.relay.example.com`. `FRONTEND_URL` is a single origin (used for OAuth redirects and password-reset links). The backend trims whitespace and normalizes origins at boot, but save clean values.
 
    > Render only prompts for `sync: false` variables when the Blueprint is first created. If your Vercel URL changes later, edit `CORS_ORIGIN` and `FRONTEND_URL` manually in the `relay-api` service → **Environment** tab and save.
 
@@ -215,11 +215,31 @@ Automatic assignment picks active `AGENT` users in the routed team (`ADMIN` user
 
 ---
 
-## 6. Step 4 — Google Sign-In (optional)
+## 6. Step 4 — Google Sign-In
 
-The Google button is already present on `/login` and works with email/password regardless. Without `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, `/api/v1/auth/providers` returns `{ "google": false }`, the login page shows a note under the button, and clicking it redirects back with `google_unconfigured`.
+Google OAuth is already implemented in the backend and frontend. It is optional: email/password login works without it. Without `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` on `relay-api`, `/api/v1/auth/providers` returns `{ "google": false }`, the login page shows a note under **Continue with Google**, and clicking it redirects back to `/login?error=google_unconfigured`.
 
-### Exact values to register
+### Current deployment values (`relay-ai-beta`)
+
+- Frontend: `https://relay-ai-beta.vercel.app`
+- Backend: `https://relay-api-wf15.onrender.com`
+
+Use these **exact** values for the currently deployed site:
+
+| Where | Setting | Exact value |
+|---|---|---|
+| Google Cloud Console → OAuth client → **Authorized JavaScript origins** | Production origin | `https://relay-ai-beta.vercel.app` |
+| Google Cloud Console → OAuth client → **Authorized redirect URIs** | Production callback | `https://relay-ai-beta.vercel.app/api/v1/auth/google/callback` |
+| Render → `relay-api` → **Environment** | `FRONTEND_URL` | `https://relay-ai-beta.vercel.app` |
+| Render → `relay-api` → **Environment** | `CORS_ORIGIN` | `https://relay-ai-beta.vercel.app` |
+| Render → `relay-api` → **Environment** | `GOOGLE_REDIRECT_URI` | `https://relay-ai-beta.vercel.app/api/v1/auth/google/callback` |
+| Render → `relay-api` → **Environment** | `GOOGLE_CLIENT_ID` | `<Client ID from Google Cloud Console>` |
+| Render → `relay-api` → **Environment** | `GOOGLE_CLIENT_SECRET` | `<Client secret from Google Cloud Console>` |
+| Vercel → Project → **Settings → Environment Variables** (Production) | `API_URL` | `https://relay-api-wf15.onrender.com` |
+
+Paste values **without quotes and without leading/trailing spaces, tabs, or newlines**. A stray leading tab in `FRONTEND_URL` previously made the backend emit `Location: %09https://...`; browsers resolved that as a relative `/api/v1/auth/...` path and showed `{"error":{"code":"UNAUTHORIZED","message":"Sign in to continue"}}`. The backend now trims environment values and normalizes URLs/origins at boot, but clean dashboard values are still best. `GOOGLE_CLIENT_SECRET` belongs only in Render — never in Vercel or the repository.
+
+### Template for any deployment
 
 Once you know your production Vercel URL (`<VERCEL_URL>`), use:
 
@@ -244,29 +264,42 @@ If you use a custom domain, pick one canonical frontend origin (for example `htt
 1. Go to **Google Cloud Console → APIs & Services → OAuth consent screen** (or **Google Auth Platform**).
    - User type: **External**.
    - App name, user support email, developer contact email: your choice.
-   - Scopes: the app only needs `openid`, `email`, `profile` (basic sign-in scopes).
+   - Scopes: the app only needs `openid`, `email`, `profile` (basic sign-in scopes). No Google API needs to be enabled for basic Sign-In.
    - If the app stays in **Testing**, only listed test users can sign in. For public sign-in, publish the app to **Production** (basic scopes generally do not require Google verification).
 2. Go to **Credentials → Create Credentials → OAuth client ID**.
    - Application type: **Web application**.
    - Name: e.g. `Relay AI production`.
-   - **Authorized JavaScript origins:** add `https://<VERCEL_URL>` (and the local origin if testing locally).
-   - **Authorized redirect URIs:** add `https://<VERCEL_URL>/api/v1/auth/google/callback` (and the local URI if testing locally).
+   - **Authorized JavaScript origins:** add `https://relay-ai-beta.vercel.app` (for other deployments `https://<VERCEL_URL>`; optionally add `http://localhost:3000` for local testing).
+   - **Authorized redirect URIs:** add `https://relay-ai-beta.vercel.app/api/v1/auth/google/callback` (for other deployments `https://<VERCEL_URL>/api/v1/auth/google/callback`; optionally add `http://localhost:4000/api/v1/auth/google/callback` for local testing).
    - Create, then copy the **Client ID** and **Client secret**.
-3. In Render → `relay-api` → **Environment**, add/update:
+3. In Render → `relay-api` → **Environment**, add/update these variables (values for the current deployment shown):
 
    | Variable | Value |
    |---|---|
-   | `GOOGLE_CLIENT_ID` | `<client id>` |
-   | `GOOGLE_CLIENT_SECRET` | `<client secret>` |
-   | `GOOGLE_REDIRECT_URI` | `https://<VERCEL_URL>/api/v1/auth/google/callback` |
+   | `GOOGLE_CLIENT_ID` | `<Client ID from Google Cloud Console>` |
+   | `GOOGLE_CLIENT_SECRET` | `<Client secret from Google Cloud Console>` |
+   | `GOOGLE_REDIRECT_URI` | `https://relay-ai-beta.vercel.app/api/v1/auth/google/callback` |
+   | `FRONTEND_URL` | `https://relay-ai-beta.vercel.app` |
+   | `CORS_ORIGIN` | `https://relay-ai-beta.vercel.app` |
 
-   Confirm `FRONTEND_URL` is `https://<VERCEL_URL>` (no trailing slash). Save; Render restarts/redeploys the backend. No frontend rebuild is required because the frontend calls the proxied API.
-4. Verify `https://<VERCEL_URL>/api/v1/auth/providers` returns `{"google":true}` and test **Continue with Google** on `/login`.
+   Also confirm `NODE_ENV=production`, `COOKIE_SECURE=true`, and `TRUST_PROXY=true` (the Blueprint sets all three). Click **Save Changes**; Render restarts the backend. No frontend rebuild or Vercel environment change is required for Google OAuth because the browser calls the proxied `/api/v1/auth/google` route on the Vercel origin. If `GOOGLE_REDIRECT_URI` is omitted, the backend derives `https://<FRONTEND_URL>/api/v1/auth/google/callback` from a non-localhost `FRONTEND_URL`; setting it explicitly is still recommended. If Blueprint auto-deploy is off, also deploy the latest commit on `relay-api` (Manual Deploy → Deploy latest commit) so the current OAuth fixes are live.
+4. Verify through the **Vercel** origin (not the Render hostname):
+
+   ```bash
+   curl -s https://relay-ai-beta.vercel.app/api/v1/auth/providers
+   # expected: {"google":true}
+
+   curl -s -D - -o NUL https://relay-ai-beta.vercel.app/api/v1/auth/google | grep -i '^location:'
+   # expected: Location: https://accounts.google.com/o/oauth2/v2/auth?...redirect_uri=https%3A%2F%2Frelay-ai-beta.vercel.app%2Fapi%2Fv1%2Fauth%2Fgoogle%2Fcallback...
+   ```
+
+   Then open `https://relay-ai-beta.vercel.app/login`, click **Continue with Google**, choose an account, and confirm you land on `/dashboard` signed in with an `si_token` cookie set for the Vercel domain.
 
 Notes:
 
-- The implementation requests `openid email profile`, `prompt=select_account`, and `access_type=online`; it exchanges the authorization code for an ID token, checks the issuer/audience and `email_verified`, then matches an existing account by verified email (keeping its role/team untouched) or creates a new `USER` account. Inactive accounts are rejected.
-- `redirect_uri_mismatch` means the URI in Google Console differs from `GOOGLE_REDIRECT_URI` (scheme, host, path, trailing slash, `http` vs `https`).
+- The implementation requests `openid email profile`, `prompt=select_account`, and `access_type=online`; it exchanges the authorization code for an ID token, checks the issuer/audience/expiry and `email_verified`, then matches an existing account by verified email (keeping its role/team untouched) or creates a new `USER` account. Inactive accounts are rejected.
+- OAuth errors redirect back to `/login?error=<reason>`; the login page maps `google_unconfigured`, `google_cancelled`, `google_failed`, and `google_state` to readable messages.
+- `redirect_uri_mismatch` means the URI in Google Console differs from `GOOGLE_REDIRECT_URI` (scheme, host, path, trailing slash, `http` vs `https`). Render logs now include `Google token exchange failed` with Google's `googleError`/`googleDescription`.
 - `google_state` means the state cookie was missing, expired (10 minutes), or did not match — usually caused by a callback on a different host than the one that started the flow, or by blocking cookies.
 - Google Console changes can take a few minutes to propagate.
 
@@ -305,7 +338,7 @@ No other frontend environment variables are used (there are no `NEXT_PUBLIC_*` v
 
 ### Render `relay-api` (backend)
 
-All values are read by `backend/src/config/env.ts` at boot; an invalid value stops the service with a readable error.
+All values are read by `backend/src/config/env.ts` at boot; an invalid value stops the service with a readable error. Every string value is trimmed first (so stray spaces/tabs/newlines from a dashboard are ignored), blank optional values are treated as unset, `CORS_ORIGIN` entries are normalized to canonical origins, and `FRONTEND_URL` is normalized to its origin (scheme + host + optional port, no trailing slash).
 
 | Variable | Required in production | Default if omitted | Notes |
 |---|---|---|---|
@@ -316,9 +349,9 @@ All values are read by `backend/src/config/env.ts` at boot; an invalid value sto
 | `JWT_SECRET` | Yes | — | Minimum 16 chars; Blueprint generates a 256-bit value. Never reuse a development value. |
 | `JWT_EXPIRES_IN` | No | `1d` | Session token lifetime. |
 | `COOKIE_SECURE` | Yes (`true`) | `false` | Set `true` for HTTPS. Only literal `true` or `1` enables it. Must match cookie behavior on Vercel. |
-| `CORS_ORIGIN` | Yes | `http://localhost:3000` | Comma-separated allowed browser origins, no spaces. Set to Vercel production origin (plus any custom domain). |
+| `CORS_ORIGIN` | Yes | `http://localhost:3000` | Comma-separated allowed browser origins. Set to `https://relay-ai-beta.vercel.app` (plus any custom domain). Whitespace is trimmed, trailing slashes removed and duplicates dropped at boot. |
 | `TRUST_PROXY` | Yes (`true` on Render) | `false` | Trusts one reverse-proxy hop for client IPs; needed behind Render's proxy. |
-| `FRONTEND_URL` | Yes | `http://localhost:3000` | Vercel origin, no trailing slash. Used for password-reset links and post-OAuth redirects. |
+| `FRONTEND_URL` | Yes | `http://localhost:3000` | Canonical frontend origin, e.g. `https://relay-ai-beta.vercel.app` (must be `http`/`https`; trailing slash/path removed). Used for OAuth redirects and password-reset links. |
 | `ML_SERVICE_URL` | Yes | `http://localhost:8000` | Blueprint sets it from `relay-ml`'s `RENDER_EXTERNAL_URL`. Must be a full URL. |
 | `ML_TIMEOUT_MS` | No | `20000` | Blueprint sets `30000`. Raise if ML responses are slow on CPU. |
 | `LLM_PROVIDER` | No | `none` | `none`, `anthropic`, or `openai`. `none` uses extractive cited answers (assistant still works). Blueprint sets `none`. |
@@ -326,9 +359,9 @@ All values are read by `backend/src/config/env.ts` at boot; an invalid value sto
 | `LLM_MODEL` | No | provider default | e.g. `claude-haiku-4-5-20251001` for Anthropic, or a Groq/OpenAI-compatible model. |
 | `LLM_BASE_URL` | No | provider default | For OpenAI-compatible providers (Groq, Gemini, local Ollama). Must be a URL. |
 | `LLM_TIMEOUT_MS` | No | `30000` | LLM request timeout. |
-| `GOOGLE_CLIENT_ID` | No | — | Google OAuth client ID; set together with secret to enable Google Sign-In. |
-| `GOOGLE_CLIENT_SECRET` | No | — | Google OAuth client secret. Secret — Render dashboard only. |
-| `GOOGLE_REDIRECT_URI` | Recommended with Google | `http://localhost:<PORT>/api/v1/auth/google/callback` | In production set to `https://<VERCEL_URL>/api/v1/auth/google/callback`. |
+| `GOOGLE_CLIENT_ID` | No | — | Google OAuth client ID; set together with the secret to enable Google Sign-In. Whitespace trimmed. |
+| `GOOGLE_CLIENT_SECRET` | No | — | Google OAuth client secret. Secret — Render dashboard only. Whitespace trimmed. |
+| `GOOGLE_REDIRECT_URI` | Recommended with Google | Derived: `<FRONTEND_URL>/api/v1/auth/google/callback` when `FRONTEND_URL` is not localhost; otherwise `http://localhost:<PORT>/api/v1/auth/google/callback` | Must be `http`/`https`. In production set to `https://relay-ai-beta.vercel.app/api/v1/auth/google/callback` (or `https://<VERCEL_URL>/api/v1/auth/google/callback`) and register the exact same URI in Google Cloud Console. |
 | `SMTP_HOST` | No | — | Enables password-reset email when set. |
 | `SMTP_PORT` | No | `587` | SMTP port. |
 | `SMTP_SECURE` | No | `false` | `true` for implicit TLS (typically port 465). |
@@ -376,7 +409,7 @@ All ML variables are optional; the Blueprint sets the first six explicitly.
 
 ## 10. Live-site test checklist
 
-Replace `<VERCEL_URL>` with your production Vercel URL. Check items in order; a fresh database has only the bootstrap teams and admin until you upload documents.
+Replace `<VERCEL_URL>` with your production Vercel URL (for the current deployment: `https://relay-ai-beta.vercel.app`) and `<API_HOST>` with the backend host (`https://relay-api-wf15.onrender.com`). Check items in order; a fresh database has only the bootstrap teams and admin until you upload documents.
 
 ### A. Platform and health
 
@@ -393,9 +426,11 @@ Replace `<VERCEL_URL>` with your production Vercel URL. Check items in order; a 
 - [ ] Open an incognito window, register a new customer account (≥8 char password with a letter and a digit) → signs in as `USER` and can access `/dashboard`, `/tickets`, `/assistant`.
 - [ ] The customer cannot open admin-only pages/API actions (e.g. `/admin/settings` should not expose usable admin controls; admin API returns 403).
 - [ ] If Google Sign-In is configured:
-  - [ ] `/api/v1/auth/providers` returns `{"google":true}`.
+  - [ ] `https://<VERCEL_URL>/api/v1/auth/providers` returns `{"google":true}`.
+  - [ ] `https://<VERCEL_URL>/api/v1/auth/google` redirects to `accounts.google.com` with `redirect_uri=https://<VERCEL_URL>/api/v1/auth/google/callback` (no `%09` or relative `Location`).
   - [ ] Click **Continue with Google**, pick a test account, accept → redirected back to `<VERCEL_URL>/dashboard` signed in.
   - [ ] The Google account appears in `/admin/users` as role Customer (or matched the existing account with that verified email without changing its role).
+- [ ] If Google Sign-In is **not** configured, clicking **Continue with Google** returns to `<VERCEL_URL>/login?error=google_unconfigured` with a readable message (not a JSON 401 page).
 - [ ] **Forgot password?** without SMTP shows a clear "email is not configured" message and login still works. If SMTP is configured, request a reset for an active account, open the emailed link, set a new password, and sign in with it.
 
 ### C. Ticket creation and ML classification
@@ -466,9 +501,11 @@ The Blueprint intentionally defaults to Render free plans so applying it does no
 | Backend health 503 | Postgres or Redis unreachable. Check Render service status and that `DATABASE_URL`/`REDIS_URL` are the internal URLs from the Blueprint. |
 | Health 200 but `ml:false` | ML asleep/crashed or `ML_SERVICE_URL` wrong. Open `<ML_HOST>/health`; on free tier wait for wake-up; check ML logs for OOM/model load failures. |
 | Tickets stay `PENDING` or go to `FAILED` / General | Workers not running (`RUN_WORKERS` must not be literally `false` unless a separate worker service is running), Redis misconfigured, or ML unreachable/timing out. Check `relay-api` logs for triage errors. |
-| Google `redirect_uri_mismatch` | Console redirect URI must exactly equal `GOOGLE_REDIRECT_URI`: `https://<VERCEL_URL>/api/v1/auth/google/callback`. |
+| Clicking **Continue with Google** shows `{"error":{"code":"UNAUTHORIZED","message":"Sign in to continue"}}` (or URL contains `/api/v1/auth/%09https...`) | A leading tab/space in Render's `FRONTEND_URL` made Express send `Location: %09https://...`; the browser resolved it as a relative `/api/v1/auth/...` path. The backend now trims env values and builds absolute redirects with the URL parser, and unknown API paths return 404 instead of 401. Redeploy `relay-api` and re-save `FRONTEND_URL=https://relay-ai-beta.vercel.app`. If `/api/v1/auth/providers` still returns `{"google":false}`, set the Google credentials as well. |
+| Google `redirect_uri_mismatch` (Render logs show `Google token exchange failed` with `googleError: "redirect_uri_mismatch"`) | Console redirect URI must exactly equal `GOOGLE_REDIRECT_URI`: `https://relay-ai-beta.vercel.app/api/v1/auth/google/callback` for the current deployment (`https://<VERCEL_URL>/api/v1/auth/google/callback` generally). Check scheme, host, path, trailing slash and `http` vs `https`. |
 | Google login returns to login with `google_state` | Callback host differs from start host, state cookie blocked, or flow took >10 minutes. Use production Vercel domain and allow cookies. |
-| Google button says not configured | Set both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on `relay-api`, save, and confirm `/api/v1/auth/providers` through Vercel. |
+| Google button says not configured / clicking returns `google_unconfigured` | Set both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (no blank/whitespace values) on `relay-api`, save, wait for the restart, and confirm `https://<VERCEL_URL>/api/v1/auth/providers` returns `{"google":true}`. |
+| Google login returns to login with `google_failed` | Check `relay-api` logs for `Google token exchange failed` and Google's error code, or for `Google sign-in callback failed` (expired/invalid token, unverified email, deactivated account, or database error). |
 | Forgot password returns 503 `EMAIL_UNAVAILABLE` | Expected when SMTP is not configured in production. Add `SMTP_HOST`, credentials, and `SMTP_FROM` on `relay-api`. |
 | Migration fails mentioning `vector` | Ensure `CREATE EXTENSION IF NOT EXISTS vector;` succeeds as the database owner (Render Postgres 13+ supports pgvector), then redeploy. |
 | Knowledge upload fails or document `FAILED` | Check file type/size, `UPLOAD_DIR` writable and persistent, ML reachable for embeddings, and worker running. Supported upload types are `.pdf`, `.txt`, `.md`, and `.markdown` only. |

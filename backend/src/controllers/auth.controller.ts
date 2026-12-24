@@ -2,6 +2,7 @@ import type { CookieOptions, Response } from "express";
 import { randomUUID } from "node:crypto";
 import { AUTH_COOKIE } from "../config/constants";
 import { env } from "../config/env";
+import { logger } from "../config/logger";
 import type { Container } from "../container";
 import { exchangeGoogleCode, googleAuthUrl, googleConfigured } from "../integrations/google-auth";
 import { currentUser } from "../middleware/auth";
@@ -32,7 +33,15 @@ const oauthCookieOptions: CookieOptions = {
 const sendSession = (res: Response, status: number, { token, user }: { token: string; user: unknown }) =>
   res.cookie(AUTH_COOKIE, token, cookieOptions).status(status).json({ user });
 
-const redirectToLogin = (res: Response, reason: string) => res.redirect(`${env.FRONTEND_URL}/login?error=${reason}`);
+/** Absolute frontend URL built with the URL parser, never raw string concatenation. */
+const frontendUrl = (path: string, params?: Record<string, string>) => {
+  const url = new URL(path, env.FRONTEND_URL);
+  for (const [key, value] of Object.entries(params ?? {})) url.searchParams.set(key, value);
+  return url.toString();
+};
+
+const redirectToLogin = (res: Response, reason: string) =>
+  res.redirect(frontendUrl("/login", { error: reason }));
 
 export const authController = ({ auth }: Container) => ({
   login: asyncHandler(async (_req, res) => sendSession(res, 200, await auth.login(dto(res, "body", loginSchema)))),
@@ -83,8 +92,9 @@ export const authController = ({ auth }: Container) => ({
       const profile = await exchangeGoogleCode(env, code);
       const session = await auth.googleLogin(profile);
       res.cookie(AUTH_COOKIE, session.token, cookieOptions);
-      return res.redirect(`${env.FRONTEND_URL}${next}`);
-    } catch {
+      return res.redirect(frontendUrl(next));
+    } catch (err) {
+      logger.warn({ err }, "Google sign-in callback failed");
       return redirectToLogin(res, "google_failed");
     }
   }),

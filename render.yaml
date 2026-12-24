@@ -7,7 +7,9 @@
 #
 # Render Dashboard -> New + -> Blueprint -> select this repository.
 # You will be prompted for CORS_ORIGIN and FRONTEND_URL (your Vercel origin,
-# for example https://relay-ai.vercel.app with no trailing slash).
+# for example https://relay-ai-beta.vercel.app with no trailing slash or whitespace).
+# Google Sign-In is optional: set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and
+# GOOGLE_REDIRECT_URI in the relay-api service dashboard (see DEPLOYMENT.md section 6).
 services:
   # ---- ML service (FastAPI: classification, sentiment, embeddings) ----
   - type: web

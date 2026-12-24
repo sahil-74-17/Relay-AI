@@ -80,7 +80,9 @@ export class AuthService {
   async requestPasswordReset(email: string): Promise<ResetRequestResult> {
     const user = await this.users.findByEmail(email);
     const token = createResetToken();
-    const resetUrl = `${env.FRONTEND_URL}/reset-password?token=${token}`;
+    const resetLink = new URL("/reset-password", env.FRONTEND_URL);
+    resetLink.searchParams.set("token", token);
+    const resetUrl = resetLink.toString();
 
     // Development fallback: hand back the link, clearly labelled by the API,
     // instead of claiming an email was sent.

@@ -73,57 +73,57 @@ export function buildRouter(c: Container): Router {
   router.get("/auth/google", authLimiter, auth.googleStart);
   router.get("/auth/google/callback", authLimiter, auth.googleCallback);
 
-  // Everything below requires a session.
-  router.use(authenticate);
-
-  router.get("/dashboard", admin.dashboard);
+  // Everything below requires a session. `authenticate` is attached per route
+  // (not with a blanket `router.use`) so unknown or malformed API paths return a
+  // public 404 instead of a misleading 401 "Sign in to continue" response.
+  router.get("/dashboard", authenticate, admin.dashboard);
 
   // Tickets
-  router.get("/tickets", validate(listTicketsSchema, "query"), tickets.list);
-  router.post("/tickets", validate(createTicketSchema), tickets.create);
-  router.get("/tickets/:id", validate(idParam, "params"), tickets.get);
-  router.patch("/tickets/:id", authorize(...STAFF), validate(idParam, "params"), validate(updateTicketSchema), tickets.update);
-  router.post("/tickets/:id/comments", validate(idParam, "params"), validate(commentSchema), tickets.comment);
-  router.post("/tickets/:id/reanalyze", authorize(...STAFF), validate(idParam, "params"), tickets.reanalyze);
-  router.post("/tickets/:id/suggest-reply", authorize(...STAFF), validate(idParam, "params"), tickets.suggestReply);
-  router.post("/tickets/:id/review", authorize(...STAFF), validate(idParam, "params"), validate(reviewSchema), tickets.review);
+  router.get("/tickets", authenticate, validate(listTicketsSchema, "query"), tickets.list);
+  router.post("/tickets", authenticate, validate(createTicketSchema), tickets.create);
+  router.get("/tickets/:id", authenticate, validate(idParam, "params"), tickets.get);
+  router.patch("/tickets/:id", authenticate, authorize(...STAFF), validate(idParam, "params"), validate(updateTicketSchema), tickets.update);
+  router.post("/tickets/:id/comments", authenticate, validate(idParam, "params"), validate(commentSchema), tickets.comment);
+  router.post("/tickets/:id/reanalyze", authenticate, authorize(...STAFF), validate(idParam, "params"), tickets.reanalyze);
+  router.post("/tickets/:id/suggest-reply", authenticate, authorize(...STAFF), validate(idParam, "params"), tickets.suggestReply);
+  router.post("/tickets/:id/review", authenticate, authorize(...STAFF), validate(idParam, "params"), validate(reviewSchema), tickets.review);
 
   // Human review queue
-  router.get("/review-queue", authorize(...STAFF), validate(pageQuery, "query"), tickets.reviewQueue);
-  router.get("/feedback", authorize(...STAFF), tickets.recentFeedback);
+  router.get("/review-queue", authenticate, authorize(...STAFF), validate(pageQuery, "query"), tickets.reviewQueue);
+  router.get("/feedback", authenticate, authorize(...STAFF), tickets.recentFeedback);
 
   // AI assistant (RAG)
-  router.get("/conversations", chat.list);
-  router.post("/conversations", validate(createConversationSchema), chat.create);
-  router.get("/conversations/:id", validate(idParam, "params"), chat.get);
-  router.delete("/conversations/:id", validate(idParam, "params"), chat.remove);
-  router.post("/conversations/:id/messages", chatLimiter, validate(idParam, "params"), validate(sendMessageSchema), chat.send);
-  router.post("/conversations/:id/messages/:messageId/feedback", validate(messageParam, "params"), validate(messageFeedbackSchema), chat.feedback);
-  router.delete("/conversations/:id/messages", validate(idParam, "params"), chat.clear);
-  router.post("/conversations/:id/escalate", chatLimiter, validate(idParam, "params"), chat.escalate);
+  router.get("/conversations", authenticate, chat.list);
+  router.post("/conversations", authenticate, validate(createConversationSchema), chat.create);
+  router.get("/conversations/:id", authenticate, validate(idParam, "params"), chat.get);
+  router.delete("/conversations/:id", authenticate, validate(idParam, "params"), chat.remove);
+  router.post("/conversations/:id/messages", authenticate, chatLimiter, validate(idParam, "params"), validate(sendMessageSchema), chat.send);
+  router.post("/conversations/:id/messages/:messageId/feedback", authenticate, validate(messageParam, "params"), validate(messageFeedbackSchema), chat.feedback);
+  router.delete("/conversations/:id/messages", authenticate, validate(idParam, "params"), chat.clear);
+  router.post("/conversations/:id/escalate", authenticate, chatLimiter, validate(idParam, "params"), chat.escalate);
 
   // Staff directory (assignment pickers)
-  router.get("/agents", authorize(...STAFF), admin.listAgents);
-  router.get("/teams", authorize(...STAFF), admin.listTeams);
+  router.get("/agents", authenticate, authorize(...STAFF), admin.listAgents);
+  router.get("/teams", authenticate, authorize(...STAFF), admin.listTeams);
 
   // Incidents
-  router.get("/incidents", authorize(...STAFF), validate(listIncidentsSchema, "query"), admin.listIncidents);
-  router.post("/incidents/detect", authorize(...STAFF), admin.detectIncidents);
-  router.get("/incidents/:id", authorize(...STAFF), validate(idParam, "params"), admin.getIncident);
-  router.patch("/incidents/:id", authorize(...STAFF), validate(idParam, "params"), validate(updateIncidentSchema), admin.updateIncident);
+  router.get("/incidents", authenticate, authorize(...STAFF), validate(listIncidentsSchema, "query"), admin.listIncidents);
+  router.post("/incidents/detect", authenticate, authorize(...STAFF), admin.detectIncidents);
+  router.get("/incidents/:id", authenticate, authorize(...STAFF), validate(idParam, "params"), admin.getIncident);
+  router.patch("/incidents/:id", authenticate, authorize(...STAFF), validate(idParam, "params"), validate(updateIncidentSchema), admin.updateIncident);
 
   // Admin
-  router.get("/analytics/overview", authorize("ADMIN"), validate(analyticsQuery, "query"), admin.overview);
-  router.get("/users", authorize("ADMIN"), validate(listUsersSchema, "query"), admin.listUsers);
-  router.patch("/users/:id", authorize("ADMIN"), validate(idParam, "params"), validate(updateUserSchema), admin.updateUser);
-  router.post("/teams", authorize("ADMIN"), validate(teamSchema), admin.createTeam);
-  router.patch("/teams/:id", authorize("ADMIN"), validate(idParam, "params"), validate(updateTeamSchema), admin.updateTeam);
-  router.get("/documents", authorize("ADMIN"), admin.listDocuments);
-  router.post("/documents", authorize("ADMIN"), uploadLimiter, upload.single("file"), validate(documentUploadSchema), admin.uploadDocument);
-  router.delete("/documents/:id", authorize("ADMIN"), validate(idParam, "params"), admin.deleteDocument);
-  router.post("/documents/:id/reprocess", authorize("ADMIN"), validate(idParam, "params"), admin.reprocessDocument);
-  router.get("/settings", authorize("ADMIN"), admin.getSettings);
-  router.patch("/settings", authorize("ADMIN"), validate(settingsSchema), admin.updateSettings);
+  router.get("/analytics/overview", authenticate, authorize("ADMIN"), validate(analyticsQuery, "query"), admin.overview);
+  router.get("/users", authenticate, authorize("ADMIN"), validate(listUsersSchema, "query"), admin.listUsers);
+  router.patch("/users/:id", authenticate, authorize("ADMIN"), validate(idParam, "params"), validate(updateUserSchema), admin.updateUser);
+  router.post("/teams", authenticate, authorize("ADMIN"), validate(teamSchema), admin.createTeam);
+  router.patch("/teams/:id", authenticate, authorize("ADMIN"), validate(idParam, "params"), validate(updateTeamSchema), admin.updateTeam);
+  router.get("/documents", authenticate, authorize("ADMIN"), admin.listDocuments);
+  router.post("/documents", authenticate, authorize("ADMIN"), uploadLimiter, upload.single("file"), validate(documentUploadSchema), admin.uploadDocument);
+  router.delete("/documents/:id", authenticate, authorize("ADMIN"), validate(idParam, "params"), admin.deleteDocument);
+  router.post("/documents/:id/reprocess", authenticate, authorize("ADMIN"), validate(idParam, "params"), admin.reprocessDocument);
+  router.get("/settings", authenticate, authorize("ADMIN"), admin.getSettings);
+  router.patch("/settings", authenticate, authorize("ADMIN"), validate(settingsSchema), admin.updateSettings);
 
   return router;
 }

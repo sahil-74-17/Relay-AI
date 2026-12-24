@@ -1,4 +1,5 @@
 import type { Env } from "../config/env";
+import { logger } from "../config/logger";
 import { UnauthorizedError } from "../utils/errors";
 
 export interface GoogleProfile {
@@ -10,17 +11,56 @@ export interface GoogleProfile {
 
 type GoogleConfig = Pick<Env, "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "GOOGLE_REDIRECT_URI" | "FRONTEND_URL" | "PORT">;
 
-export const googleConfigured = (cfg: Partial<GoogleConfig>): boolean =>
-  !!cfg.GOOGLE_CLIENT_ID && !!cfg.GOOGLE_CLIENT_SECRET;
+interface GoogleIdTokenClaims {
+  sub?: string;
+  email?: string;
+  email_verified?: boolean | string;
+  name?: string;
+  aud?: string | string[];
+  iss?: string;
+  exp?: number;
+}
 
-export const googleRedirectUri = (cfg: GoogleConfig): string =>
-  cfg.GOOGLE_REDIRECT_URI ?? `http://localhost:${cfg.PORT}/api/v1/auth/google/callback`;
+const clean = (value: string | null | undefined): string | undefined => {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+};
+
+export const googleConfigured = (cfg: Partial<GoogleConfig>): boolean =>
+  Boolean(clean(cfg.GOOGLE_CLIENT_ID) && clean(cfg.GOOGLE_CLIENT_SECRET));
+
+/**
+ * Callback URI registered with Google. The production callback must live on the
+ * public frontend origin (`https://<frontend>/api/v1/auth/google/callback`) so
+ * Next.js proxies it and the session cookie is stored for the frontend domain.
+ * If GOOGLE_REDIRECT_URI is omitted on a deployed frontend URL we derive that
+ * value; local development keeps the backend localhost callback.
+ */
+export const googleRedirectUri = (cfg: GoogleConfig): string => {
+  const explicit = clean(cfg.GOOGLE_REDIRECT_URI);
+  if (explicit) return explicit;
+
+  const frontend = clean(cfg.FRONTEND_URL);
+  if (frontend) {
+    try {
+      const url = new URL(frontend);
+      const localHosts = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+      if (!localHosts.has(url.hostname) && (url.protocol === "https:" || url.protocol === "http:")) {
+        return `${url.origin}/api/v1/auth/google/callback`;
+      }
+    } catch {
+      // Fall through to the local development callback.
+    }
+  }
+  return `http://localhost:${cfg.PORT}/api/v1/auth/google/callback`;
+};
 
 /** Authorization-code URL. The `state` parameter is verified on callback (CSRF). */
 export function googleAuthUrl(cfg: GoogleConfig, state: string): string {
-  if (!googleConfigured(cfg)) throw new Error("Google OAuth is not configured");
+  const clientId = clean(cfg.GOOGLE_CLIENT_ID);
+  if (!clientId || !clean(cfg.GOOGLE_CLIENT_SECRET)) throw new Error("Google OAuth is not configured");
   const params = new URLSearchParams({
-    client_id: cfg.GOOGLE_CLIENT_ID!,
+    client_id: clientId,
     redirect_uri: googleRedirectUri(cfg),
     response_type: "code",
     scope: "openid email profile",
@@ -33,11 +73,13 @@ export function googleAuthUrl(cfg: GoogleConfig, state: string): string {
 
 /** Exchanges the authorization code for an ID token, then reads the verified profile. */
 export async function exchangeGoogleCode(cfg: GoogleConfig, code: string): Promise<GoogleProfile> {
-  if (!googleConfigured(cfg)) throw new UnauthorizedError("Google sign-in is not configured");
+  const clientId = clean(cfg.GOOGLE_CLIENT_ID);
+  const clientSecret = clean(cfg.GOOGLE_CLIENT_SECRET);
+  if (!clientId || !clientSecret) throw new UnauthorizedError("Google sign-in is not configured");
   const body = new URLSearchParams({
     code,
-    client_id: cfg.GOOGLE_CLIENT_ID!,
-    client_secret: cfg.GOOGLE_CLIENT_SECRET!,
+    client_id: clientId,
+    client_secret: clientSecret,
     redirect_uri: googleRedirectUri(cfg),
     grant_type: "authorization_code",
   });
@@ -50,7 +92,20 @@ export async function exchangeGoogleCode(cfg: GoogleConfig, code: string): Promi
       body,
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) throw new Error(`token endpoint returned ${res.status}`);
+    if (!res.ok) {
+      // Log only Google's error code/description (never the code, secret or tokens)
+      // so Render logs explain redirect_uri_mismatch / invalid_client failures.
+      const payload = (await res.json().catch(() => null)) as { error?: unknown; error_description?: unknown } | null;
+      logger.warn(
+        {
+          status: res.status,
+          googleError: typeof payload?.error === "string" ? payload.error : undefined,
+          googleDescription: typeof payload?.error_description === "string" ? payload.error_description : undefined,
+        },
+        "Google token exchange failed",
+      );
+      throw new Error(`token endpoint returned ${res.status}`);
+    }
     const json = (await res.json()) as { id_token?: string };
     if (!json.id_token) throw new Error("token response had no id_token");
     idToken = json.id_token;
@@ -60,24 +115,28 @@ export async function exchangeGoogleCode(cfg: GoogleConfig, code: string): Promi
 
   const claims = decodeIdToken(idToken);
   const issuerOk = claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com";
-  // The token came straight from Google over TLS; still verify it was minted for this app.
-  if (!issuerOk || claims.aud !== cfg.GOOGLE_CLIENT_ID) throw new UnauthorizedError("Google sign-in failed. Please try again.");
-  if (!claims.sub || !claims.email) throw new UnauthorizedError("Google did not return an email address");
+  // The token came straight from Google over TLS; still verify it was minted for this app and is current.
+  const audiences = Array.isArray(claims.aud) ? claims.aud : claims.aud ? [claims.aud] : [];
+  const audienceOk = audiences.includes(clientId);
+  const notExpired = typeof claims.exp === "number" && claims.exp > Math.floor(Date.now() / 1000);
+  if (!issuerOk || !audienceOk || !notExpired) throw new UnauthorizedError("Google sign-in failed. Please try again.");
+  const email = claims.email?.trim();
+  if (!claims.sub || !email) throw new UnauthorizedError("Google did not return an email address");
   return {
     sub: claims.sub,
-    email: claims.email,
-    emailVerified: claims.email_verified === true,
-    name: typeof claims.name === "string" && claims.name.trim() ? claims.name.trim() : claims.email.split("@")[0],
+    email,
+    emailVerified: claims.email_verified === true || claims.email_verified === "true",
+    name: typeof claims.name === "string" && claims.name.trim() ? claims.name.trim() : email.split("@")[0],
   };
 }
 
 /** Reads the claims from Google's signed ID token. The token arrives over TLS directly from Google. */
-export function decodeIdToken(idToken: string): { sub?: string; email?: string; email_verified?: boolean; name?: string; aud?: string; iss?: string } {
+export function decodeIdToken(idToken: string): GoogleIdTokenClaims {
   const part = idToken.split(".")[1];
   if (!part) return {};
   try {
     const json = Buffer.from(part.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
-    return JSON.parse(json) as { sub?: string; email?: string; email_verified?: boolean; name?: string };
+    return JSON.parse(json) as GoogleIdTokenClaims;
   } catch {
     return {};
   }
